@@ -81,6 +81,9 @@ class FlutterWindow : public BaseFlutterWindow {
 
   void EmitEvent(const char* eventName);
 
+  // Restarts the blank-window recovery timer (see kForceRedrawTimerId).
+  void RearmForceRedraw(HWND hwnd);
+
   void tryInvokeChannelOnDestroy();
 
   void adjustNCCALCSIZE(HWND hwnd, NCCALCSIZE_PARAMS *sz) {

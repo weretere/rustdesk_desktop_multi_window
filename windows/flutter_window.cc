@@ -297,14 +297,21 @@ LRESULT FlutterWindow::MessageHandler(HWND hwnd, UINT message, WPARAM wparam, LP
         // and FancyZones moves windows exactly when they are shown. Re-arm the
         // protection on every show because a frame generated while hidden may
         // not have been presented (see kForceRedrawTimerId).
-        if (flutter_controller_) {
-          force_redraw_tries_ = 0;
-          SetTimer(hwnd, kForceRedrawTimerId, kForceRedrawIntervalMs, nullptr);
-        }
+        RearmForceRedraw(hwnd);
         EmitEvent("show");
       } else {
         EmitEvent("hide");
       }
+      break;
+    }
+    case WM_DISPLAYCHANGE: {
+      // The display layout changed (a monitor turned off or on, a remote
+      // session switched to a virtual screen, a resolution change). Windows
+      // resizes and moves windows around it, which can leave the view in the
+      // same never-presented state as the FancyZones resize above (see
+      // kForceRedrawTimerId). Re-arm the recovery; the timer is debounced, so a
+      // burst of changes ends in one refresh at the final size.
+      RearmForceRedraw(hwnd);
       break;
     }
     case WM_FONTCHANGE: {
@@ -418,6 +425,13 @@ LRESULT FlutterWindow::MessageHandler(HWND hwnd, UINT message, WPARAM wparam, LP
               last_state = STATE_NORMAL;
           }
       }
+      // A fullscreen window is resized without a frame by SetFullscreen() and by
+      // Windows when its monitor goes away; neither is a user drag that keeps
+      // the view presenting. Re-arm the recovery so the view cannot stay blank
+      // at the new size (see kForceRedrawTimerId).
+      if (IsFullscreen() && wparam != SIZE_MINIMIZED) {
+        RearmForceRedraw(hwnd);
+      }
       EmitEvent("resized");
       break;
     }
@@ -466,6 +480,18 @@ LRESULT FlutterWindow::MessageHandler(HWND hwnd, UINT message, WPARAM wparam, LP
   }
 
   return DefWindowProc(window_handle_, message, wparam, lparam);
+}
+
+void FlutterWindow::RearmForceRedraw(HWND hwnd) {
+  // Same recovery a show gets: restart the bounded tick count; a window that
+  // has already rendered gets one ForceChildRefresh() on the next tick, which
+  // re-sends its metrics at the current size. SetTimer with the same id
+  // restarts a pending timer, so repeated calls coalesce.
+  if (!flutter_controller_ || destroyed_) {
+    return;
+  }
+  force_redraw_tries_ = 0;
+  SetTimer(hwnd, kForceRedrawTimerId, kForceRedrawIntervalMs, nullptr);
 }
 
 void FlutterWindow::tryInvokeChannelOnDestroy()
